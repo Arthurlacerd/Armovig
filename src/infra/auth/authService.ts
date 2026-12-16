@@ -13,9 +13,11 @@ import {
   wrapWithPassword,
   wrapWithRecoveryKey,
 } from '../crypto/keyring';
+import { CryptoParamsError, type KdfPolicy, PRODUCTION_KDF_POLICY } from '../crypto/params';
 import { generateRecoveryKey, parseRecoveryKey } from '../crypto/recoveryKey';
 import type { ArmovigDB } from '../db/database';
 import {
+  ADMIN_NAME_MAX_LENGTH,
   type AdminRecord,
   DEFAULT_SETTINGS,
   type InstallationInfo,
@@ -27,6 +29,7 @@ import {
   AlreadyInitializedError,
   InvalidCredentialsError,
   InvalidRecoveryKeyError,
+  KeyringInvalidError,
   NotInitializedError,
   PasswordPolicyError,
   ThrottledError,
@@ -60,12 +63,14 @@ const UNAUTHENTICATED_ACTOR = 'não autenticado';
 
 export class AuthService {
   private readonly clock: Clock;
+  private readonly policy: KdfPolicy;
 
   constructor(
     private readonly db: ArmovigDB,
     private readonly options: AuthServiceOptions = {},
   ) {
     this.clock = options.clock ?? systemClock;
+    this.policy = options.kdfPolicy ?? PRODUCTION_KDF_POLICY;
   }
 
   async isInitialized(): Promise<boolean> {
@@ -90,6 +95,11 @@ export class AuthService {
   }): Promise<PendingRecoveryKey> {
     const displayName = input.displayName.trim();
     if (displayName.length < 2) throw new PasswordPolicyError('Informe o nome do administrador.');
+    if (displayName.length > ADMIN_NAME_MAX_LENGTH) {
+      throw new PasswordPolicyError(
+        `O nome do administrador deve ter no máximo ${ADMIN_NAME_MAX_LENGTH} caracteres.`,
+      );
+    }
     validatePassword(input.password);
     if (await this.isInitialized()) throw new AlreadyInitializedError();
 
@@ -170,8 +180,9 @@ export class AuthService {
     await this.assertNotThrottled();
     let masterKey: Bytes;
     try {
-      masterKey = await unwrapWithPassword(keyring, password);
+      masterKey = await unwrapWithPassword(keyring, password, this.policy);
     } catch (error) {
+      if (error instanceof CryptoParamsError) throw new KeyringInvalidError();
       if (error instanceof DecryptionError) {
         await this.recordFailure('auth.login.falhou');
         throw new InvalidCredentialsError();
@@ -221,8 +232,9 @@ export class AuthService {
     await this.assertNotThrottled();
     let masterKey: Bytes;
     try {
-      masterKey = await unwrapWithPassword(keyring, currentPassword);
+      masterKey = await unwrapWithPassword(keyring, currentPassword, this.policy);
     } catch (error) {
+      if (error instanceof CryptoParamsError) throw new KeyringInvalidError();
       if (error instanceof DecryptionError) {
         await this.recordFailure('auth.senha.troca.falhou');
         throw new InvalidCredentialsError('Senha atual incorreta.');
@@ -262,8 +274,9 @@ export class AuthService {
     await this.assertNotThrottled();
     let masterKey: Bytes;
     try {
-      masterKey = await unwrapWithPassword(keyring, currentPassword);
+      masterKey = await unwrapWithPassword(keyring, currentPassword, this.policy);
     } catch (error) {
+      if (error instanceof CryptoParamsError) throw new KeyringInvalidError();
       if (error instanceof DecryptionError) {
         await this.recordFailure('auth.chave-recuperacao.geracao.falhou');
         throw new InvalidCredentialsError('Senha atual incorreta.');
@@ -324,8 +337,9 @@ export class AuthService {
     }
     let masterKey: Bytes;
     try {
-      masterKey = await unwrapWithRecoveryKey(keyring, recoveryBytes);
+      masterKey = await unwrapWithRecoveryKey(keyring, recoveryBytes, this.policy);
     } catch (error) {
+      if (error instanceof CryptoParamsError) throw new KeyringInvalidError();
       if (error instanceof DecryptionError) {
         await this.recordFailure('auth.recuperacao.falhou');
         throw new InvalidRecoveryKeyError();

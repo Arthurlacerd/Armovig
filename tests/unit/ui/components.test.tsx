@@ -78,3 +78,35 @@ describe('SessionProvider', () => {
     vi.useRealTimers();
   });
 });
+
+describe('RestoreWizard — leitura do arquivo (achado 3)', () => {
+  it('desabilita a seleção enquanto processa e mostra a recusa por tamanho', async () => {
+    const { RestoreWizard } = await import('../../../src/modules/backup/ui/RestoreWizard');
+    const { BackupLimitError } = await import('../../../src/infra/backup/limits');
+    let reject: (error: unknown) => void = () => {};
+    const readFile = vi.fn(
+      () =>
+        new Promise((_, r) => {
+          reject = r;
+        }),
+    );
+    const services = { backup: { readFile } } as unknown as AppServices;
+    render(
+      <ServicesContext.Provider value={services}>
+        <RestoreWizard mode="fresh" actor="G" onRestored={() => {}} />
+      </ServicesContext.Provider>,
+    );
+    const input = screen.getByLabelText(/Selecione o arquivo/) as HTMLInputElement;
+    const file = new File(['x'], 'grande.armovig-backup');
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [file] } });
+    });
+    expect(readFile).toHaveBeenCalledWith(file);
+    expect(input.disabled).toBe(true);
+    await act(async () => {
+      reject(new BackupLimitError('o arquivo tem mais de 64 MiB, acima do limite permitido.'));
+    });
+    expect(input.disabled).toBe(false);
+    expect(screen.getByText(/mais de 64 MiB/)).toBeTruthy();
+  });
+});

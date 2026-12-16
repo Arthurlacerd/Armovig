@@ -1,4 +1,3 @@
-import { z } from 'zod';
 import { type Clock, nowIso, systemClock } from '../../domain/time';
 import { appendAudit } from '../audit/auditLog';
 import type { ArmovigDB } from '../db/database';
@@ -8,11 +7,9 @@ import {
   type InstallationInfo,
   META_KEYS,
 } from '../db/records';
+import { settingsSchema } from './schema';
 
-export const settingsSchema = z.object({
-  inactivityLockMinutes: z.number().int().min(1).max(120),
-  backupReminderDays: z.number().int().min(1).max(90),
-});
+export { settingsSchema };
 
 export class SettingsService {
   private readonly clock: Clock;

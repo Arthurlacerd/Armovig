@@ -50,12 +50,17 @@ export function RestoreWizard({
     setPlan(null);
     const file = e.target.files?.[0];
     if (!file) return;
+    setBusy(true);
     try {
-      const parsed = services.backup.readFile(await file.text());
+      // O serviço confere o tamanho antes de ler o conteúdo (limite de 64 MiB).
+      const parsed = await services.backup.readFile(file);
       setFileName(file.name);
       setEnvelope(parsed);
     } catch (err) {
       setError(errorMessage(err));
+      e.target.value = '';
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -107,7 +112,12 @@ export function RestoreWizard({
             type="file"
             accept=".armovig-backup,application/json,application/octet-stream"
             onChange={onFile}
+            disabled={busy}
+            aria-describedby="backup-file-hint"
           />
+          <span id="backup-file-hint" className="hint">
+            Tamanho máximo: 64 MiB.
+          </span>
         </div>
         {envelope && (
           <dl className="kv" aria-label="Dados do arquivo">

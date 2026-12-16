@@ -1,8 +1,16 @@
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { closeSync, mkdtempSync, openSync, readFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, type Locator, type Page, test } from '@playwright/test';
-import { ADMIN_NAME, BACKUP_PASSWORD, evidence, login, openSettings, setupAdmin } from './helpers';
+import {
+  ADMIN_NAME,
+  BACKUP_PASSWORD,
+  evidence,
+  EVIDENCE_DIR_HARDENING,
+  login,
+  openSettings,
+  setupAdmin,
+} from './helpers';
 
 /** Diretório com caminho ASCII simples (o seletor de arquivos do navegador não lida bem com acentos no caminho). */
 function downloadDir(): string {
@@ -31,6 +39,12 @@ async function openBackupFile(page: Page | Locator, file: string) {
   await page.getByLabel('Senha do backup', { exact: true }).fill(BACKUP_PASSWORD);
   await page.getByRole('button', { name: 'Abrir e verificar backup' }).click();
   await expect(page.getByText('Backup íntegro')).toBeVisible();
+}
+
+/** Fecha o aviso "pronto para uso offline", se estiver na tela, para não cobrir a evidência. */
+async function dismissToast(page: Page) {
+  const close = page.getByRole('button', { name: 'Fechar' });
+  if (await close.isVisible()) await close.click();
 }
 
 test('backup cifrado: exportar e restaurar em outro dispositivo (perfil limpo) — B9', async ({
@@ -110,4 +124,41 @@ test('restaurar sobre dados existentes exige backup do estado atual e confirmaç
   await login(target);
   await expect(target.getByText(ADMIN_NAME)).toBeVisible();
   await ctx.close();
+});
+
+test('0.1.1: arquivo acima de 64 MiB é recusado e a auditoria confere com um backup', async ({
+  page,
+}) => {
+  const dir = downloadDir();
+  await setupAdmin(page);
+  await openSettings(page, 'Backup e restauração');
+  const file = await exportBackup(page, dir);
+
+  // Arquivo de 65 MiB: recusado pelo tamanho, sem leitura do conteúdo.
+  const huge = join(dir, 'grande.armovig-backup');
+  const fd = openSync(huge, 'w');
+  writeSync(fd, Buffer.alloc(1), 0, 1, 65 * 1024 * 1024 - 1);
+  closeSync(fd);
+  await page.getByRole('button', { name: 'Iniciar restauração' }).click();
+  const wizard = page.getByRole('region', { name: 'Restaurar backup' });
+  await wizard.getByLabel('Selecione o arquivo .armovig-backup').setInputFiles(huge);
+  await expect(wizard.getByText(/mais de 64 MiB/)).toBeVisible();
+  await expect(wizard.getByLabel('Selecione o arquivo .armovig-backup')).toBeEnabled();
+  await dismissToast(page);
+  await evidence(page, '01-arquivo-acima-do-limite', EVIDENCE_DIR_HARDENING);
+
+  // Conferência externa da auditoria contra o backup exportado.
+  await openSettings(page, 'Auditoria');
+  await page.getByRole('button', { name: 'Verificar integridade' }).click();
+  await expect(page.getByText('Cadeia íntegra')).toBeVisible();
+  await expect(page.getByText(/Último registro: nº \d+/).first()).toBeVisible();
+  await page.getByLabel('Arquivo de backup').setInputFiles(file);
+  await page.getByLabel('Senha do backup para conferência').fill(BACKUP_PASSWORD);
+  await page.getByRole('button', { name: 'Conferir trilha' }).click();
+  await expect(page.getByText('Trilha confere com o backup')).toBeVisible();
+  await dismissToast(page);
+  await page
+    .getByText('Trilha confere com o backup')
+    .evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await evidence(page, '02-auditoria-confere-com-backup', EVIDENCE_DIR_HARDENING);
 });

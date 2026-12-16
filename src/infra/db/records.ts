@@ -19,6 +19,9 @@ export interface KeyringRecord extends KeyringMaterial {
   recoveryKeyCreatedAt: string;
 }
 
+/** Tamanho máximo do nome do administrador (configuração inicial e backups). */
+export const ADMIN_NAME_MAX_LENGTH = 120;
+
 export interface AdminRecord {
   id: 'admin';
   displayName: string;
@@ -28,8 +31,13 @@ export interface AdminRecord {
 }
 
 export interface AuditRecord {
-  /** Sequência autoincremental: ordem da cadeia de hashes. */
-  seq?: number;
+  /**
+   * Número do registro na cadeia. Desde a 0.1.1 (hash v2) é atribuído
+   * explicitamente (último + 1), entra no hash e deve ser contínuo.
+   */
+  seq: number;
+  /** Versão da fórmula do hash. Ausente = v1 (0.1.0, sem `seq` no hash). */
+  hashVersion?: 2;
   id: string;
   at: string;
   actor: string;
@@ -38,7 +46,10 @@ export interface AuditRecord {
   entityId: string;
   before?: unknown;
   after?: unknown;
+  /** Justificativa já sanitizada (nunca o texto original). */
   justification?: string;
+  /** true quando a sanitização removeu ou encurtou parte da justificativa. */
+  justificationRedacted?: true;
   prevHash: string;
   hash: string;
 }

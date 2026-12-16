@@ -94,3 +94,36 @@ export function migrateTables(
   }
   return current;
 }
+
+/** Definição Dexie (string) de cada tabela existente na versão indicada. */
+export function storeSpecsAt(
+  migrations: readonly MigrationStep[],
+  version: number,
+): Record<string, string> {
+  const specs: Record<string, string> = {};
+  for (const m of [...migrations].sort((a, b) => a.version - b.version)) {
+    if (m.version > version) break;
+    for (const [name, def] of Object.entries(m.stores)) {
+      if (def === null) delete specs[name];
+      else specs[name] = def;
+    }
+  }
+  return specs;
+}
+
+/**
+ * Caminhos de chave que precisam ser únicos numa tabela: a chave primária
+ * (com ou sem `++`) e os índices `&`. Índices compostos `[a+b]` viram listas.
+ */
+export function uniqueKeyPaths(spec: string): (string | string[])[] {
+  const parts = spec.split(',').map((p) => p.trim());
+  const paths: (string | string[])[] = [];
+  parts.forEach((part, index) => {
+    const isPrimary = index === 0;
+    if (!isPrimary && !part.startsWith('&')) return;
+    const path = part.replace(/^(\+\+|&)/, '');
+    if (path === '' || path.startsWith('*')) return;
+    paths.push(path.startsWith('[') ? path.slice(1, -1).split('+') : path);
+  });
+  return paths;
+}

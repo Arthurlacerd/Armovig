@@ -38,6 +38,9 @@ MK ──HKDF-SHA256 ("armovig/blind-index-key/v1")─► chave de índice  (HMA
   derivada com HKDF (sem custo de iterações).
 - **Tentativas incorretas** (senha ou chave): 5 livres; depois espera de 30 s, dobrando até 15 min. Toda falha
   é auditada. É uma barreira para a interface; contra quem copia o banco, a defesa é o custo do PBKDF2.
+- **Parâmetros validados antes de derivar (0.1.1):** o chaveiro inteiro é conferido antes de qualquer cálculo
+  (iterações PBKDF2 de 600.000 a 10.000.000, sais de 16 bytes, IVs de 12 bytes, blocos de 48 bytes, contexto
+  HKDF exato). Chaveiro adulterado ⇒ mensagem de chaveiro inválido, imediata, sem contar como tentativa.
 - **Não existe recuperação sem a senha ou a chave.** Se ambas forem perdidas, a única saída é restaurar um
   backup e usar a senha/chave vigentes naquele backup.
 
@@ -83,11 +86,26 @@ Fase 2).
 2. **Malware ou extensão maliciosa no navegador** pode ler a memória/DOM da aba. Fora do alcance de um app web.
 3. **Apagar o banco**: quem tem acesso ao dispositivo pode apagar os dados do site (não os ler). Mitigação:
    backups cifrados fora do dispositivo.
-4. **Auditoria**: a cadeia de hashes detecta alteração/remoção parcial, mas quem controla o dispositivo pode
-   recalcular a cadeia inteira (não há segredo nem servidor). Os backups periódicos preservam cópias
-   independentes da cadeia.
+4. **Auditoria** (atualizado na 0.1.1, ADR 0008):
+   - **Detectado localmente:** alteração de qualquer entrada, remoção ou reordenação no meio, renumeração (o
+     `seq` entra no hash v2), buraco na numeração v2 e rebaixamento de v2 para v1.
+   - **NÃO detectado localmente:** a remoção das **últimas** entradas. A cadeia restante continua válida. Também
+     não é detectada a remoção das últimas entradas seguida de uma entrada nova: como a numeração é "último + 1",
+     não fica buraco.
+   - **Detectado na conferência externa:** em **Auditoria → Conferir com um backup**, a trilha local precisa
+     conter o registro da âncora do backup com o mesmo hash. Isso detecta truncamento e substituição até a data
+     daquele backup, desde que o backup esteja guardado **fora** do dispositivo.
+   - **Sem proteção possível sem servidor:** quem controla o dispositivo pode recalcular a cadeia inteira, porque
+     não há segredo nem servidor. Os backups periódicos preservam cópias independentes da cadeia.
+   - **Recomendação:** anotar periodicamente o "último registro nº X · hash" exibido após a verificação.
+   - **Fora desta versão,** por decisão da Central de Comando: o marcador HMAC de último registro.
 5. **Limpeza de memória** em JavaScript é melhor esforço: o motor pode manter cópias temporárias.
 6. **PBKDF2** (e não Argon2id) por ser o único KDF de senha nativo da WebCrypto (ADR 0004).
+7. **Justificativas da auditoria** (0.1.1): são sanitizadas automaticamente antes da gravação. São removidos
+   CPF, CNPJ, e-mail, telefone, cartão, chave de recuperação, UUID, tokens, sequências longas de dígitos e
+   valores após "senha:", "token:" e rótulos semelhantes. Controles e invisíveis também saem, e o texto é
+   limitado a 500 caracteres. O original nunca é gravado; a entrada recebe `justificationRedacted: true`. A
+   sanitização é heurística: nomes próprios e dados escritos por extenso não são reconhecidos.
 
 ## 7. LGPD (pontos de atenção para as próximas fases)
 

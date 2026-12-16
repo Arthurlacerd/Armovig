@@ -1,6 +1,14 @@
 import { type Bytes, randomBytes, toBase64, utf8Encode, wipe } from '../../shared/bytes';
 import { aesGcmDecrypt, aesGcmEncrypt, type EncryptedBlob } from './aes';
 import {
+  assertAesGcmBlob,
+  assertHkdfParams,
+  assertPbkdf2Params,
+  CryptoParamsError,
+  type KdfPolicy,
+  PRODUCTION_KDF_POLICY,
+} from './params';
+import {
   deriveKeyFromHighEntropySecret,
   deriveKeyFromPassword,
   PBKDF2_DEFAULT_ITERATIONS,
@@ -25,7 +33,7 @@ import {
 export const MASTER_KEY_BYTES = 32;
 const AAD_PASSWORD = 'armovig/keyring/v1/password-wrap';
 const AAD_RECOVERY = 'armovig/keyring/v1/recovery-wrap';
-const RECOVERY_INFO = 'armovig/keyring/v1/recovery-kek';
+export const RECOVERY_INFO = 'armovig/keyring/v1/recovery-kek';
 const DATA_KEY_INFO = 'armovig/data-key/v1';
 const INDEX_KEY_INFO = 'armovig/blind-index-key/v1';
 
@@ -49,6 +57,27 @@ export interface SessionKeys {
 
 export interface KeyringOptions {
   pbkdf2Iterations?: number;
+  /** Política de iterações aceitas. Padrão: produção (600.000 a 10.000.000). */
+  kdfPolicy?: KdfPolicy;
+}
+
+/**
+ * Valida a estrutura e TODOS os parâmetros do chaveiro (KDFs, sais, IVs e tamanhos
+ * dos blocos cifrados) antes de qualquer derivação. Usado no login, na troca de
+ * senha, na recuperação e na restauração de backups.
+ */
+export function assertKeyringMaterial(
+  material: unknown,
+  policy: KdfPolicy = PRODUCTION_KDF_POLICY,
+): void {
+  const m = material as Partial<KeyringMaterial> | null;
+  if (!m || typeof m !== 'object' || m.formatVersion !== 1) {
+    throw new CryptoParamsError('versão do chaveiro não suportada.');
+  }
+  assertPbkdf2Params(m.passwordWrap?.kdf, policy);
+  assertAesGcmBlob(m.passwordWrap?.blob, { plaintextBytes: MASTER_KEY_BYTES });
+  assertHkdfParams(m.recoveryWrap?.kdf, RECOVERY_INFO);
+  assertAesGcmBlob(m.recoveryWrap?.blob, { plaintextBytes: MASTER_KEY_BYTES });
 }
 
 export function generateMasterKey(): Bytes {
@@ -66,7 +95,7 @@ export async function wrapWithPassword(
     iterations: options.pbkdf2Iterations ?? PBKDF2_DEFAULT_ITERATIONS,
     salt: toBase64(randomBytes(SALT_BYTES)),
   };
-  const kek = await deriveKeyFromPassword(password, kdf);
+  const kek = await deriveKeyFromPassword(password, kdf, ['encrypt', 'decrypt'], options.kdfPolicy);
   return { kdf, blob: await aesGcmEncrypt(kek, masterKey, AAD_PASSWORD) };
 }
 
@@ -88,8 +117,15 @@ export async function wrapWithRecoveryKey(
 export async function unwrapWithPassword(
   material: KeyringMaterial,
   password: string,
+  policy: KdfPolicy = PRODUCTION_KDF_POLICY,
 ): Promise<Bytes> {
-  const kek = await deriveKeyFromPassword(password, material.passwordWrap.kdf);
+  assertKeyringMaterial(material, policy);
+  const kek = await deriveKeyFromPassword(
+    password,
+    material.passwordWrap.kdf,
+    ['encrypt', 'decrypt'],
+    policy,
+  );
   return aesGcmDecrypt(kek, material.passwordWrap.blob, AAD_PASSWORD);
 }
 
@@ -97,7 +133,9 @@ export async function unwrapWithPassword(
 export async function unwrapWithRecoveryKey(
   material: KeyringMaterial,
   recoveryKey: Bytes,
+  policy: KdfPolicy = PRODUCTION_KDF_POLICY,
 ): Promise<Bytes> {
+  assertKeyringMaterial(material, policy);
   const kek = await deriveKeyFromHighEntropySecret(recoveryKey, material.recoveryWrap.kdf);
   return aesGcmDecrypt(kek, material.recoveryWrap.blob, AAD_RECOVERY);
 }

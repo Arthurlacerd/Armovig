@@ -11,24 +11,32 @@ import {
   utf8Encode,
 } from '../../shared/bytes';
 import { canonicalJson } from '../../shared/canonicalJson';
-import { appendAudit, type AuditVerification, verifyAuditEntries } from '../audit/auditLog';
+import {
+  type AnchorComparison,
+  type AuditAnchor,
+  appendAudit,
+  type AuditVerification,
+  compareWithAnchor,
+  verifyAuditEntries,
+} from '../audit/auditLog';
 import { AES_GCM_IV_BYTES } from '../crypto/aes';
 import { deriveKeyFromPassword, PBKDF2_DEFAULT_ITERATIONS, SALT_BYTES } from '../crypto/kdf';
+import { assertPbkdf2Params, CryptoParamsError, GCM_TAG_BYTES } from '../crypto/params';
 import type { ArmovigDB } from '../db/database';
 import {
   type MigrationStep,
   MIGRATIONS,
   latestVersion,
   migrateTables,
+  storeSpecsAt,
   tablesAt,
+  uniqueKeyPaths,
 } from '../db/migrations';
 import type { AuditRecord, InstallationInfo } from '../db/records';
 import { META_KEYS } from '../db/records';
 import { validatePassword } from '../auth/passwordPolicy';
 import { gunzip, gzip } from './compression';
 import {
-  adminRowSchema,
-  auditRowSchema,
   BACKUP_FILE_EXTENSION,
   BACKUP_FORMAT,
   BACKUP_FORMAT_VERSION,
@@ -40,10 +48,17 @@ import {
   type BackupPayload,
   backupPayloadSchema,
   BackupTooNewError,
-  keyringRowSchema,
   type Row,
   WrongBackupPasswordError,
 } from './format';
+import {
+  assertJsonLimits,
+  BACKUP_LIMITS,
+  BackupLimitError,
+  type BackupLimits,
+  formatMiB,
+} from './limits';
+import { CURRENT_ROW_SCHEMAS, type RowSchemas } from './rowSchemas';
 
 export interface BackupOptions {
   appVersion: string;
@@ -113,22 +128,64 @@ export async function createBackup(
     counts,
     contentSha256,
     tables,
+    auditAnchor: anchorOf(tables.auditLog ?? []),
   };
-
-  const salt = randomBytes(SALT_BYTES);
-  const iv = randomBytes(AES_GCM_IV_BYTES);
-  const header: BackupHeader = {
+  const content = await sealBackup(payload, password, options);
+  return {
+    fileName: backupFileName(createdAt),
+    content,
     createdAt,
-    appVersion: options.appVersion,
     schemaVersion,
-    installationId: payload.installationId,
+    contentSha256,
+    counts,
+  };
+}
+
+/** Último registro (maior seq) de uma lista de entradas de auditoria. */
+function anchorOf(rows: readonly Row[]): AuditAnchor | null {
+  let last: Row | undefined;
+  for (const row of rows) if (!last || (row.seq as number) > (last.seq as number)) last = row;
+  return last ? { seq: last.seq as number, hash: last.hash as string } : null;
+}
+
+/** Comprime e cifra um conteúdo já montado. Exportada para testes e ferramentas. */
+export async function sealBackup(
+  payload: BackupPayload,
+  password: string,
+  options: { pbkdf2Iterations?: number } = {},
+): Promise<string> {
+  const compressed = await gzip(utf8Encode(JSON.stringify(payload)));
+  return sealCompressedContent(compressed, payload, password, options);
+}
+
+/**
+ * Cifra bytes JÁ comprimidos com o cabeçalho derivado de `meta`. Uso interno e
+ * em testes (por exemplo, para fabricar uma bomba de descompressão autêntica).
+ */
+export async function sealCompressedContent(
+  compressed: Bytes,
+  meta: Pick<BackupPayload, 'exportedAt' | 'appVersion' | 'schemaVersion' | 'installationId'>,
+  password: string,
+  options: { pbkdf2Iterations?: number } = {},
+): Promise<string> {
+  validatePassword(password);
+  const header: BackupHeader = {
+    createdAt: meta.exportedAt,
+    appVersion: meta.appVersion,
+    schemaVersion: meta.schemaVersion,
+    installationId: meta.installationId,
     kdf: {
       name: 'PBKDF2',
       hash: 'SHA-256',
       iterations: options.pbkdf2Iterations ?? PBKDF2_DEFAULT_ITERATIONS,
-      salt: toBase64(salt),
+      salt: toBase64(randomBytes(SALT_BYTES)),
     },
-    cipher: { name: 'AES-GCM', keyLength: 256, tagLength: 128, iv: toBase64(iv) },
+    cipher: {
+      name: 'AES-GCM',
+      keyLength: 256,
+      tagLength: 128,
+      iv: toBase64(randomBytes(AES_GCM_IV_BYTES)),
+    },
     compression: 'gzip',
   };
   const envelopeBase = {
@@ -136,10 +193,15 @@ export async function createBackup(
     formatVersion: BACKUP_FORMAT_VERSION,
     header,
   } as const;
+  // Valida as próprias iterações (política de produção) antes de derivar.
   const key = await deriveKeyFromPassword(password, header.kdf, ['encrypt']);
-  const compressed = await gzip(utf8Encode(JSON.stringify(payload)));
   const ciphertext = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv, additionalData: envelopeAad(envelopeBase), tagLength: 128 },
+    {
+      name: 'AES-GCM',
+      iv: fromBase64(header.cipher.iv),
+      additionalData: envelopeAad(envelopeBase),
+      tagLength: 128,
+    },
     key,
     compressed,
   );
@@ -147,14 +209,7 @@ export async function createBackup(
     ...envelopeBase,
     ciphertext: toBase64(new Uint8Array(ciphertext)),
   };
-  return {
-    fileName: backupFileName(createdAt),
-    content: JSON.stringify(envelope),
-    createdAt,
-    schemaVersion,
-    contentSha256,
-    counts,
-  };
+  return JSON.stringify(envelope);
 }
 
 /** Registra a exportação no histórico de backups e na auditoria. */
@@ -196,14 +251,46 @@ export async function recordBackupExport(
 
 // ------------------------------------------------------------------- leitura e validação
 
-export function parseBackupEnvelope(content: string): BackupEnvelope {
+/**
+ * Lê o arquivo escolhido pelo usuário conferindo o TAMANHO antes de carregá-lo
+ * na memória (achado 3). Uso obrigatório pela interface.
+ */
+export async function readBackupFile(
+  file: Blob,
+  limits: BackupLimits = BACKUP_LIMITS,
+): Promise<BackupEnvelope> {
+  if (file.size > limits.maxFileBytes) {
+    throw new BackupLimitError(
+      `o arquivo tem mais de ${formatMiB(limits.maxFileBytes)}, acima do limite permitido.`,
+    );
+  }
+  return parseBackupEnvelope(await file.text(), limits);
+}
+
+const CIPHERTEXT_ALPHABET = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/** Tamanho decodificado de um base64, sem decodificar. null se a forma for inválida. */
+function base64DecodedLength(value: string): number | null {
+  if (value.length % 4 !== 0 || !CIPHERTEXT_ALPHABET.test(value)) return null;
+  const padding = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0;
+  return (value.length / 4) * 3 - padding;
+}
+
+export function parseBackupEnvelope(
+  content: string,
+  limits: BackupLimits = BACKUP_LIMITS,
+): BackupEnvelope {
+  // Segunda barreira (a primeira é readBackupFile): cada caractere ocupa ao menos 1 byte.
+  if (content.length > limits.maxFileBytes) {
+    throw new BackupLimitError(`o arquivo tem mais de ${formatMiB(limits.maxFileBytes)}.`);
+  }
   let json: unknown;
   try {
     json = JSON.parse(content);
   } catch {
     throw new BackupFormatError('O arquivo não é um backup ARMOVIG válido (JSON ilegível).');
   }
-  const probe = json as { format?: unknown; formatVersion?: unknown };
+  const probe = json as { format?: unknown; formatVersion?: unknown } | null;
   if (probe?.format !== BACKUP_FORMAT) {
     throw new BackupFormatError('O arquivo não é um backup ARMOVIG.');
   }
@@ -212,51 +299,118 @@ export function parseBackupEnvelope(content: string): BackupEnvelope {
       'Formato de backup mais novo que esta versão do app. Atualize o app.',
     );
   }
+  assertJsonLimits(json, { ...limits, maxStringLength: limits.maxFileBytes });
   const parsed = backupEnvelopeSchema.safeParse(json);
   if (!parsed.success) throw new BackupFormatError('Estrutura do backup inválida ou incompleta.');
+  const ciphertextBytes = base64DecodedLength(parsed.data.ciphertext);
+  if (ciphertextBytes === null || ciphertextBytes <= GCM_TAG_BYTES) {
+    throw new BackupFormatError('Conteúdo cifrado do backup inválido.');
+  }
   return parsed.data;
 }
 
-/** Decifra e valida integridade (GCM + SHA-256 do conteúdo + esquema). */
+function countRows(json: unknown): number {
+  const tables = (json as { tables?: unknown } | null)?.tables;
+  if (!tables || typeof tables !== 'object') return 0;
+  let total = 0;
+  for (const rows of Object.values(tables)) if (Array.isArray(rows)) total += rows.length;
+  return total;
+}
+
+/**
+ * Decifra e valida integridade: parâmetros criptográficos (antes de derivar),
+ * GCM, limites de descompressão e de estrutura, esquema, SHA-256 do conteúdo e
+ * coerência entre cabeçalho, contagens e tabelas.
+ */
 export async function decryptBackup(
   envelope: BackupEnvelope,
   password: string,
+  limits: BackupLimits = BACKUP_LIMITS,
 ): Promise<BackupPayload> {
+  // 1. Parâmetros validados ANTES de qualquer derivação (achado 2).
+  try {
+    assertPbkdf2Params(envelope.header.kdf);
+  } catch (error) {
+    if (error instanceof CryptoParamsError) throw new BackupFormatError(error.message);
+    throw error;
+  }
+  let iv: Bytes;
+  let ciphertext: Bytes;
+  try {
+    iv = fromBase64(envelope.header.cipher.iv);
+    ciphertext = fromBase64(envelope.ciphertext);
+  } catch {
+    throw new BackupFormatError('Parâmetros criptográficos inválidos: base64 ilegível.');
+  }
+  if (iv.length !== AES_GCM_IV_BYTES) {
+    throw new BackupFormatError('Parâmetros criptográficos inválidos: IV com tamanho inválido.');
+  }
+  if (ciphertext.length <= GCM_TAG_BYTES || ciphertext.length > limits.maxFileBytes) {
+    throw new BackupFormatError('Conteúdo cifrado do backup inválido.');
+  }
+
+  // 2. Decifragem autenticada.
   const key = await deriveKeyFromPassword(password, envelope.header.kdf, ['decrypt']);
   let compressed: Bytes;
   try {
     compressed = new Uint8Array(
       await crypto.subtle.decrypt(
-        {
-          name: 'AES-GCM',
-          iv: fromBase64(envelope.header.cipher.iv),
-          additionalData: envelopeAad(envelope),
-          tagLength: 128,
-        },
+        { name: 'AES-GCM', iv, additionalData: envelopeAad(envelope), tagLength: 128 },
         key,
-        fromBase64(envelope.ciphertext),
+        ciphertext,
       ),
     );
   } catch {
     throw new WrongBackupPasswordError();
   }
+
+  // 3. Descompressão com contador e análise com limites (achado 3).
   let payloadJson: unknown;
   try {
-    payloadJson = JSON.parse(utf8Decode(await gunzip(compressed)));
-  } catch {
+    const raw = await gunzip(compressed, {
+      maxBytes: limits.maxDecompressedBytes,
+      maxRatio: limits.maxCompressionRatio,
+      ratioGraceBytes: limits.ratioGraceBytes,
+    });
+    payloadJson = JSON.parse(utf8Decode(raw));
+  } catch (error) {
+    if (error instanceof BackupLimitError) throw error;
     throw new BackupIntegrityError('Conteúdo do backup ilegível após decifragem.');
   }
+  assertJsonLimits(payloadJson, limits);
+  if (countRows(payloadJson) > limits.maxTotalRows) {
+    throw new BackupLimitError(
+      `mais de ${limits.maxTotalRows.toLocaleString('pt-BR')} registros no total.`,
+    );
+  }
+
+  // 4. Esquema e integridade (achado 5).
   const parsed = backupPayloadSchema.safeParse(payloadJson);
   if (!parsed.success) throw new BackupIntegrityError('Conteúdo do backup com estrutura inválida.');
   const payload = parsed.data;
   if ((await sha256HexAsync(canonicalJson(payload.tables))) !== payload.contentSha256) {
     throw new BackupIntegrityError('Verificação SHA-256 do conteúdo falhou.');
   }
-  if (payload.schemaVersion !== envelope.header.schemaVersion) {
+  const { header } = envelope;
+  if (payload.schemaVersion !== header.schemaVersion) {
     throw new BackupIntegrityError('Versão de schema do conteúdo diverge do cabeçalho.');
   }
-  for (const [name, rows] of Object.entries(payload.tables)) {
-    if (payload.counts[name] !== rows.length) {
+  if (payload.exportedAt !== header.createdAt) {
+    throw new BackupIntegrityError('Data do conteúdo diverge do cabeçalho.');
+  }
+  if (payload.appVersion !== header.appVersion) {
+    throw new BackupIntegrityError('Versão do app do conteúdo diverge do cabeçalho.');
+  }
+  if (payload.installationId !== header.installationId) {
+    throw new BackupIntegrityError('Identificador da instalação diverge do cabeçalho.');
+  }
+  const tableNames = Object.keys(payload.tables).sort();
+  const countNames = Object.keys(payload.counts).sort();
+  if (canonicalJson(tableNames) !== canonicalJson(countNames)) {
+    throw new BackupIntegrityError('As contagens não correspondem às tabelas do backup.');
+  }
+  for (const name of tableNames) {
+    if (payload.counts[name] !== payload.tables[name]!.length) {
       throw new BackupIntegrityError(`Contagem de registros divergente na tabela "${name}".`);
     }
   }
@@ -269,55 +423,158 @@ export interface RestorePlan {
   backupCounts: Record<string, number>;
   adminName: string;
   auditChain: AuditVerification;
+  /** Âncora gravada no backup (undefined em backups 0.1.0). */
+  auditAnchor: AuditAnchor | null | undefined;
   migratedFromVersion: number;
   targetVersion: number;
   contentSha256: string;
 }
 
+export interface RestoreOptions {
+  migrations?: readonly MigrationStep[];
+  /** Esquemas dos registros na versão de destino. Padrão: versão atual. */
+  rowSchemas?: RowSchemas;
+}
+
+function sameSet(a: readonly string[], b: readonly string[]): boolean {
+  return canonicalJson([...a].sort()) === canonicalJson([...b].sort());
+}
+
+function keyOf(row: Row, path: string | string[]): string {
+  return canonicalJson(Array.isArray(path) ? path.map((p) => row[p]) : row[path]);
+}
+
 /**
  * Prepara a restauração: converte backups de versões anteriores com as mesmas
- * migrações do banco, recusa backups mais novos e valida os registros essenciais.
+ * migrações do banco, recusa backups mais novos e valida INTEGRALMENTE o
+ * conteúdo: conjunto exato de tabelas, cada registro contra o esquema estrito
+ * da versão, unicidade das chaves, registros obrigatórios, coerência da
+ * instalação e âncora da auditoria.
  */
 export function planRestore(
   header: BackupHeader,
   payload: BackupPayload,
-  migrations: readonly MigrationStep[] = MIGRATIONS,
+  options: RestoreOptions = {},
 ): RestorePlan {
+  const migrations = options.migrations ?? MIGRATIONS;
+  const rowSchemas = options.rowSchemas ?? CURRENT_ROW_SCHEMAS;
   const targetVersion = latestVersion(migrations);
   if (payload.schemaVersion > targetVersion)
     throw new BackupTooNewError(payload.schemaVersion, targetVersion);
 
+  // Conjunto exato de tabelas da versão do backup.
   const expectedAtBackup = tablesAt(migrations, payload.schemaVersion);
-  const unknown = Object.keys(payload.tables).filter((t) => !expectedAtBackup.includes(t));
+  const present = Object.keys(payload.tables);
+  const unknown = present.filter((t) => !expectedAtBackup.includes(t));
   if (unknown.length > 0) {
     throw new BackupIntegrityError(`Tabelas desconhecidas no backup: ${unknown.join(', ')}.`);
   }
-  const tables = migrateTables(migrations, payload.schemaVersion, payload.tables);
+  const missing = expectedAtBackup.filter((t) => !present.includes(t));
+  if (missing.length > 0) {
+    throw new BackupIntegrityError(`Tabelas ausentes no backup: ${missing.join(', ')}.`);
+  }
 
-  const keyrings = tables.keyring ?? [];
-  if (keyrings.length !== 1 || !keyringRowSchema.safeParse(keyrings[0]).success) {
+  const tables = migrateTables(migrations, payload.schemaVersion, payload.tables);
+  const specs = storeSpecsAt(migrations, targetVersion);
+  if (!sameSet(Object.keys(tables), Object.keys(specs))) {
+    throw new BackupIntegrityError('O conteúdo convertido não corresponde ao schema atual.');
+  }
+
+  for (const [name, rows] of Object.entries(tables)) {
+    // Registros contra o esquema estrito (falha fechada se não houver esquema).
+    const schema = rowSchemas[name];
+    if (!schema) throw new BackupIntegrityError(`Sem regra de validação para a tabela "${name}".`);
+    rows.forEach((row, index) => {
+      if (!schema.safeParse(row).success) {
+        throw new BackupIntegrityError(
+          `Registro inválido na tabela "${name}" (posição ${index + 1}).`,
+        );
+      }
+    });
+    // Unicidade da chave primária e dos índices únicos.
+    for (const path of uniqueKeyPaths(specs[name]!)) {
+      const seen = new Set<string>();
+      for (const row of rows) {
+        const key = keyOf(row, path);
+        if (seen.has(key)) {
+          throw new BackupIntegrityError(`Chave duplicada na tabela "${name}".`);
+        }
+        seen.add(key);
+      }
+    }
+  }
+
+  // Registros obrigatórios e coerência da instalação.
+  const meta = tables.meta ?? [];
+  const installation = meta.find((r) => r.key === META_KEYS.installation)?.value as
+    InstallationInfo | undefined;
+  if (!installation || !meta.some((r) => r.key === META_KEYS.settings)) {
+    throw new BackupIntegrityError('O backup não contém os dados da instalação.');
+  }
+  if (installation.installationId !== payload.installationId) {
+    throw new BackupIntegrityError('Identificador da instalação diverge dos metadados do backup.');
+  }
+  if ((tables.keyring ?? []).length !== 1) {
     throw new BackupIntegrityError('O backup não contém o chaveiro de acesso válido.');
   }
   const admins = tables.admin ?? [];
-  const admin = adminRowSchema.safeParse(admins[0]);
-  if (admins.length !== 1 || !admin.success) {
+  if (admins.length !== 1) {
     throw new BackupIntegrityError('O backup não contém o administrador válido.');
   }
-  const audit = (tables.auditLog ?? []) as unknown as AuditRecord[];
-  for (const row of audit) {
-    if (!auditRowSchema.safeParse(row).success)
-      throw new BackupIntegrityError('Entrada de auditoria inválida.');
+
+  // Auditoria: cadeia e âncora (achado 1).
+  const audit = [...((tables.auditLog ?? []) as unknown as AuditRecord[])].sort(
+    (a, b) => a.seq - b.seq,
+  );
+  const auditChain = verifyAuditEntries(audit);
+  if (payload.auditAnchor !== undefined) {
+    const last = audit.at(-1);
+    const head = last ? { seq: last.seq, hash: last.hash } : null;
+    if (canonicalJson(head) !== canonicalJson(payload.auditAnchor)) {
+      throw new BackupIntegrityError(
+        'A trilha de auditoria do backup não termina no registro indicado pela âncora.',
+      );
+    }
   }
-  const ordered = [...audit].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+
   return {
     header,
     tables,
     backupCounts: Object.fromEntries(Object.entries(tables).map(([k, v]) => [k, v.length])),
-    adminName: admin.data.displayName,
-    auditChain: verifyAuditEntries(ordered),
+    adminName: (admins[0] as { displayName: string }).displayName,
+    auditChain,
+    auditAnchor: payload.auditAnchor,
     migratedFromVersion: payload.schemaVersion,
     targetVersion,
     contentSha256: payload.contentSha256,
+  };
+}
+
+export interface BackupAuditCheck {
+  backupCreatedAt: string;
+  /** Verificação da trilha local (integridade interna). */
+  local: AuditVerification;
+  /** Comparação da trilha local com a âncora do backup. */
+  comparison: AnchorComparison;
+}
+
+/**
+ * Conferência externa (achado 1): compara a trilha local com a âncora de um
+ * backup guardado fora do dispositivo. Backups 0.1.0 (sem âncora) usam o
+ * último registro de auditoria contido neles.
+ */
+export async function compareAuditWithBackup(
+  db: ArmovigDB,
+  envelope: BackupEnvelope,
+  password: string,
+): Promise<BackupAuditCheck> {
+  const payload = await decryptBackup(envelope, password);
+  const anchor = payload.auditAnchor ?? anchorOf(payload.tables.auditLog ?? []);
+  const local = await db.auditLog.orderBy('seq').toArray();
+  return {
+    backupCreatedAt: envelope.header.createdAt,
+    local: verifyAuditEntries(local),
+    comparison: compareWithAnchor(local, anchor),
   };
 }
 
@@ -341,7 +598,10 @@ export async function applyRestore(
   await db.transaction('rw', db.tables, async () => {
     for (const table of db.tables) await table.clear();
     for (const [name, rows] of Object.entries(plan.tables)) {
-      if (rows.length > 0) await db.table(name).bulkAdd(rows);
+      // O estado de tentativas de login do backup não é restaurado: começa do zero.
+      const toWrite =
+        name === 'meta' ? rows.filter((r) => r.key !== META_KEYS.loginThrottle) : rows;
+      if (toWrite.length > 0) await db.table(name).bulkAdd(toWrite);
     }
     const restoredAt = nowIso(clock);
     await db.backupLog.add({

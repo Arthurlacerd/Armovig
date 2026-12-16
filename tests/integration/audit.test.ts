@@ -25,7 +25,11 @@ describe('auditoria encadeada', () => {
     expect(a.prevHash).toBe(GENESIS_HASH);
     expect(b.prevHash).toBe(a.hash);
     expect((a.after as Record<string, unknown>).senha).toBe(MASK);
-    expect(await verifyAuditChain(db.auditLog)).toEqual({ ok: true, checked: 2 });
+    expect(await verifyAuditChain(db.auditLog)).toEqual({
+      ok: true,
+      checked: 2,
+      head: { seq: 2, hash: b.hash },
+    });
   });
 
   it('detecta conteúdo alterado', async () => {

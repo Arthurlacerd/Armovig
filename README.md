@@ -34,20 +34,21 @@ Detalhes em [docs/TEST_PLAN.md](docs/TEST_PLAN.md).
 
 ## Documentação
 
-| Documento                                                        | Conteúdo                                             |
-| ---------------------------------------------------------------- | ---------------------------------------------------- |
-| [docs/00_ANALISE_INICIAL.md](docs/00_ANALISE_INICIAL.md)         | Análise pré-implementação                            |
-| [docs/FASE1_RELATORIO.md](docs/FASE1_RELATORIO.md)               | Relatório de entrega da Fase 1                       |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)                     | Arquitetura, stack, estrutura de diretórios, limites |
-| [docs/DATA_MODEL.md](docs/DATA_MODEL.md)                         | Modelo de dados e migrações                          |
-| [docs/BUSINESS_RULES.md](docs/BUSINESS_RULES.md)                 | Decisões aprovadas e perguntas B1–B7 pendentes       |
-| [docs/SECURITY_DATA_AT_REST.md](docs/SECURITY_DATA_AT_REST.md)   | Proteção dos dados no IndexedDB, senha e recuperação |
-| [docs/SECURITY_BACKUP_CRYPTO.md](docs/SECURITY_BACKUP_CRYPTO.md) | Criptografia e formato dos backups                   |
-| [docs/ROADMAP.md](docs/ROADMAP.md)                               | Fases e dependências                                 |
-| [docs/TEST_PLAN.md](docs/TEST_PLAN.md)                           | Plano e matriz de testes                             |
-| [docs/CHANGELOG.md](docs/CHANGELOG.md)                           | Histórico de versões                                 |
-| [docs/BRAND.md](docs/BRAND.md)                                   | Identidade visual (logo oficial pendente)            |
-| [docs/adr/](docs/adr/)                                           | Architecture Decision Records                        |
+| Documento                                                                | Conteúdo                                             |
+| ------------------------------------------------------------------------ | ---------------------------------------------------- |
+| [docs/00_ANALISE_INICIAL.md](docs/00_ANALISE_INICIAL.md)                 | Análise pré-implementação                            |
+| [docs/FASE1_RELATORIO.md](docs/FASE1_RELATORIO.md)                       | Relatório de entrega da Fase 1                       |
+| [docs/FASE1_FORTALECIMENTO_0.1.1.md](docs/FASE1_FORTALECIMENTO_0.1.1.md) | Fortalecimento 0.1.1 (revisão de homologação)        |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)                             | Arquitetura, stack, estrutura de diretórios, limites |
+| [docs/DATA_MODEL.md](docs/DATA_MODEL.md)                                 | Modelo de dados e migrações                          |
+| [docs/BUSINESS_RULES.md](docs/BUSINESS_RULES.md)                         | Decisões aprovadas e perguntas B1–B7 pendentes       |
+| [docs/SECURITY_DATA_AT_REST.md](docs/SECURITY_DATA_AT_REST.md)           | Proteção dos dados no IndexedDB, senha e recuperação |
+| [docs/SECURITY_BACKUP_CRYPTO.md](docs/SECURITY_BACKUP_CRYPTO.md)         | Criptografia e formato dos backups                   |
+| [docs/ROADMAP.md](docs/ROADMAP.md)                                       | Fases e dependências                                 |
+| [docs/TEST_PLAN.md](docs/TEST_PLAN.md)                                   | Plano e matriz de testes                             |
+| [docs/CHANGELOG.md](docs/CHANGELOG.md)                                   | Histórico de versões                                 |
+| [docs/BRAND.md](docs/BRAND.md)                                           | Identidade visual (logo oficial pendente)            |
+| [docs/adr/](docs/adr/)                                                   | Architecture Decision Records                        |
 
 ## Avisos importantes
 

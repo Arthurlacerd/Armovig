@@ -48,8 +48,11 @@ export async function openSettings(page: Page, tab: string): Promise<void> {
   await page.getByRole('link', { name: tab }).click();
 }
 
-export async function evidence(page: Page, name: string): Promise<void> {
-  mkdirSync(EVIDENCE_DIR, { recursive: true });
+/** Evidências do fortalecimento 0.1.1 (revisão de homologação). */
+export const EVIDENCE_DIR_HARDENING = 'docs/evidencias/v0.1.1';
+
+export async function evidence(page: Page, name: string, dir = EVIDENCE_DIR): Promise<void> {
+  mkdirSync(dir, { recursive: true });
   await page.waitForTimeout(350); // fim das transições (menu lateral)
-  await page.screenshot({ path: `${EVIDENCE_DIR}/${name}.png`, fullPage: false });
+  await page.screenshot({ path: `${dir}/${name}.png`, fullPage: false });
 }

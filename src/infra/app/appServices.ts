@@ -3,12 +3,14 @@ import { AuthService } from '../auth/authService';
 import { unwrapWithPassword } from '../crypto/keyring';
 import {
   applyRestore,
+  type BackupAuditCheck,
+  compareAuditWithBackup,
   createBackup,
   type CreatedBackup,
   currentCounts,
   decryptBackup,
-  parseBackupEnvelope,
   planRestore,
+  readBackupFile,
   recordBackupExport,
   type RestorePlan,
 } from '../backup/backupService';
@@ -41,7 +43,8 @@ export interface AppServices {
   settings: SettingsService;
   backup: {
     exportBackup(actor: string, password: string): Promise<CreatedBackup>;
-    readFile(content: string): BackupEnvelope;
+    /** Lê o arquivo conferindo o tamanho antes de carregá-lo (limites da ADR 0008). */
+    readFile(file: Blob): Promise<BackupEnvelope>;
     open(envelope: BackupEnvelope, password: string): Promise<RestorePlan>;
     currentCounts(): Promise<Record<string, number>>;
     restore(plan: RestorePlan, actor: string, fileName: string): Promise<void>;
@@ -51,6 +54,8 @@ export interface AppServices {
   audit: {
     list(offset: number, limit: number): Promise<{ total: number; items: AuditRecord[] }>;
     verify(): Promise<AuditVerification>;
+    /** Conferência externa: compara a trilha local com a âncora de um backup. */
+    verifyAgainstBackup(envelope: BackupEnvelope, password: string): Promise<BackupAuditCheck>;
   };
   storage: {
     status(): Promise<StorageStatus>;
@@ -123,10 +128,10 @@ export async function createAppServices(options: ServiceOptions): Promise<AppSer
         await recordBackupExport(db, actor, backup, options.appVersion);
         return backup;
       },
-      readFile: parseBackupEnvelope,
+      readFile: (file) => readBackupFile(file),
       async open(envelope, password) {
         const payload = await decryptBackup(envelope, password);
-        return planRestore(envelope.header, payload, MIGRATIONS);
+        return planRestore(envelope.header, payload, { migrations: MIGRATIONS });
       },
       currentCounts: () => currentCounts(db),
       restore: (plan, actor, fileName) =>
@@ -149,6 +154,7 @@ export async function createAppServices(options: ServiceOptions): Promise<AppSer
         return { total, items };
       },
       verify: () => verifyAuditChain(db.auditLog),
+      verifyAgainstBackup: (envelope, password) => compareAuditWithBackup(db, envelope, password),
     },
     storage: {
       status: getStorageStatus,

@@ -1,4 +1,5 @@
 import { type Bytes, fromBase64, utf8Encode } from '../../shared/bytes';
+import { assertPbkdf2Params, type KdfPolicy, PRODUCTION_KDF_POLICY } from './params';
 
 /**
  * Política de derivação de chave a partir de senha.
@@ -6,8 +7,7 @@ import { type Bytes, fromBase64, utf8Encode } from '../../shared/bytes';
  * Argon2id seria preferível, mas não existe na WebCrypto; ver ADR 0004.
  */
 export const PBKDF2_DEFAULT_ITERATIONS = 600_000;
-export const PBKDF2_MIN_ITERATIONS = 600_000;
-export const SALT_BYTES = 16;
+export { PBKDF2_MAX_ITERATIONS, PBKDF2_MIN_ITERATIONS, SALT_BYTES } from './params';
 
 export interface PasswordKdfParams {
   name: 'PBKDF2';
@@ -30,11 +30,17 @@ export function normalizePassword(password: string): string {
   return password.normalize('NFC');
 }
 
+/**
+ * Valida os parâmetros (iterações, sal) ANTES de derivar: nada vindo de fora
+ * do código chega ao PBKDF2 sem passar pela política.
+ */
 export async function deriveKeyFromPassword(
   password: string,
   params: PasswordKdfParams,
   usages: KeyUsage[] = ['encrypt', 'decrypt'],
+  policy: KdfPolicy = PRODUCTION_KDF_POLICY,
 ): Promise<CryptoKey> {
+  assertPbkdf2Params(params, policy);
   const base = await crypto.subtle.importKey(
     'raw',
     utf8Encode(normalizePassword(password)),

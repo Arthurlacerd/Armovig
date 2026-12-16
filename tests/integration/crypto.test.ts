@@ -12,16 +12,14 @@ import {
 } from '../../src/infra/crypto/keyring';
 import { generateRecoveryKey } from '../../src/infra/crypto/recoveryKey';
 import { utf8Decode, utf8Encode } from '../../src/shared/bytes';
-import { TEST_PBKDF2_ITERATIONS } from './helpers';
 
 async function makeMaterial() {
   const mk = generateMasterKey();
   const recovery = generateRecoveryKey();
   const material: KeyringMaterial = {
     formatVersion: 1,
-    passwordWrap: await wrapWithPassword(mk, 'senha correta 123', {
-      pbkdf2Iterations: TEST_PBKDF2_ITERATIONS,
-    }),
+    // Iterações de produção (600.000): o chaveiro é validado com a política de produção.
+    passwordWrap: await wrapWithPassword(mk, 'senha correta 123'),
     recoveryWrap: await wrapWithRecoveryKey(mk, recovery.bytes),
   };
   return { mk: new Uint8Array(mk), recovery, material };

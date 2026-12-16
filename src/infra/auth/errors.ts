@@ -39,3 +39,12 @@ export class NotInitializedError extends Error {
     this.name = 'NotInitializedError';
   }
 }
+
+export class KeyringInvalidError extends Error {
+  constructor() {
+    super(
+      'O chaveiro de acesso deste dispositivo está inválido ou corrompido. Restaure um backup para recuperar os dados.',
+    );
+    this.name = 'KeyringInvalidError';
+  }
+}

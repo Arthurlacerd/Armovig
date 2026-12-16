@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import { CURRENT_ROW_SCHEMAS } from '../../src/infra/backup/rowSchemas';
 import { appendAudit, verifyAuditChain } from '../../src/infra/audit/auditLog';
 import {
   applyRestore,
@@ -30,7 +32,7 @@ const opts = { appVersion: '0.1.0-test', pbkdf2Iterations: TEST_BACKUP_ITERATION
 
 async function installedWithBackup() {
   const db = createTestDb();
-  const ctx = await setupInstalled(db);
+  const ctx = await setupInstalled(db, { production: true });
   const backup = await createBackup(db, BACKUP_PASSWORD, opts);
   return { db, ...ctx, backup };
 }
@@ -167,6 +169,11 @@ describe('backup cifrado (B9)', () => {
     const { backup } = await installedWithBackup();
     const env = parseBackupEnvelope(backup.content);
     const payload = await decryptBackup(env, BACKUP_PASSWORD);
+    const futureSchemas = {
+      ...CURRENT_ROW_SCHEMAS,
+      admin: z.object({ id: z.literal('admin'), role: z.literal('owner') }).loose(),
+      notes: z.object({ id: z.string() }).strict(),
+    };
     const future: MigrationStep[] = [
       ...MIGRATIONS,
       {
@@ -177,7 +184,10 @@ describe('backup cifrado (B9)', () => {
         transforms: { admin: (row) => ({ ...row, role: 'owner' }) },
       },
     ];
-    const plan = planRestore(env.header, payload, future);
+    const plan = planRestore(env.header, payload, {
+      migrations: future,
+      rowSchemas: futureSchemas,
+    });
     expect(plan.migratedFromVersion).toBe(1);
     expect(plan.targetVersion).toBe(2);
     expect(plan.tables.notes).toEqual([]);

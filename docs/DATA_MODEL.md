@@ -43,17 +43,19 @@ Schema IndexedDB **versão 1** (Fase 1). Banco: `armovig-erp`. Definição: `src
 
 Índices: `++seq` (chave), `&id` (único), `at`, `action`, `[entity+entityId]`.
 
-| Campo                | Descrição                                                |
-| -------------------- | -------------------------------------------------------- |
-| `seq`                | Sequência autoincremental (ordem da cadeia)              |
-| `id`                 | UUID v7                                                  |
-| `at`                 | Data/hora (UTC)                                          |
-| `actor`              | Nome do administrador, `sistema` ou `não autenticado`    |
-| `action`             | Ex.: `auth.login`, `backup.restaurado` (catálogo abaixo) |
-| `entity`, `entityId` | Entidade e ID afetados                                   |
-| `before`, `after`    | Valores anterior/novo (com dados sensíveis mascarados)   |
-| `justification`      | Quando aplicável                                         |
-| `prevHash`, `hash`   | SHA-256 encadeado (gênese = 64 zeros)                    |
+| Campo                   | Descrição                                                                                                  |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `seq`                   | Número do registro (chave). Desde a 0.1.1: atribuído explicitamente (último + 1), contínuo, dentro do hash |
+| `hashVersion`           | `2` desde a 0.1.1 (hash inclui `seq`); ausente = v1 (0.1.0)                                                |
+| `id`                    | UUID v7                                                                                                    |
+| `at`                    | Data/hora (UTC)                                                                                            |
+| `actor`                 | Nome do administrador, `sistema` ou `não autenticado`                                                      |
+| `action`                | Ex.: `auth.login`, `backup.restaurado` (catálogo abaixo)                                                   |
+| `entity`, `entityId`    | Entidade e ID afetados                                                                                     |
+| `before`, `after`       | Valores anterior/novo (com dados sensíveis mascarados)                                                     |
+| `justification`         | Quando aplicável; **sanitizada** antes da gravação (máx. 500 caracteres)                                   |
+| `justificationRedacted` | `true` quando a sanitização removeu ou encurtou parte do texto                                             |
+| `prevHash`, `hash`      | SHA-256 encadeado (gênese = 64 zeros)                                                                      |
 
 Catálogo de ações da Fase 1: `instalacao.concluida`, `auth.login`, `auth.login.falhou`, `auth.bloqueio.manual`,
 `auth.bloqueio.inatividade`, `auth.senha.alterada`, `auth.senha.troca.falhou`, `auth.chave-recuperacao.gerada`,
@@ -63,6 +65,17 @@ Catálogo de ações da Fase 1: `instalacao.concluida`, `auth.login`, `auth.logi
 ### `backupLog` — histórico de backups · índices: `id`, `at`, `kind`
 
 `{ id, at, kind: 'export' | 'restore', fileName, appVersion, schemaVersion, contentSha256, counts }`
+
+### Validação dos registros na restauração (0.1.1)
+
+Cada tabela tem um esquema **estrito** em `src/infra/backup/rowSchemas.ts` (campo desconhecido = recusado):
+
+- `meta` só aceita as chaves `installation`, `settings` e `loginThrottle`; as duas primeiras são obrigatórias.
+- O nome do administrador tem no máximo 120 caracteres (também validado na configuração inicial).
+- A unicidade da chave primária e dos índices `&` é derivada do próprio schema Dexie.
+
+**Regra para as próximas fases:** toda tabela nova precisa de um esquema em `rowSchemas.ts`. Sem ele, a
+restauração recusa o backup (falha fechada), e um teste falha.
 
 ## 3. Entidades das próximas fases (proposta — não implementadas)
 

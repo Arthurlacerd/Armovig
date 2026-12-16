@@ -1,9 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
-import type { AuditVerification } from '../../../infra/audit/auditLog';
+import { type ChangeEvent, type FormEvent, useCallback, useEffect, useState } from 'react';
+import type { AuditAnchor, AuditVerification } from '../../../infra/audit/auditLog';
+import type { BackupAuditCheck } from '../../../infra/backup/backupService';
+import type { BackupEnvelope } from '../../../infra/backup/format';
 import type { AuditRecord } from '../../../infra/db/records';
 import { useServices } from '../../../app/ServicesContext';
 import { formatDateTime } from '../../../domain/time';
 import { Alert } from '../../../ui/components/Alert';
+import { PasswordField } from '../../../ui/components/Field';
+import { errorMessage } from '../../../ui/errors';
 
 const PAGE_SIZE = 50;
 
@@ -48,7 +52,13 @@ export function AuditPage() {
       {verification &&
         (verification.ok ? (
           <Alert tone="success" title="Cadeia íntegra">
-            {verification.checked} registros verificados.
+            <p>
+              {verification.checked} registros verificados. <HeadLabel head={verification.head} />
+            </p>
+            <p className="subtle">
+              A verificação local não detecta a remoção dos últimos registros. Para isso, use
+              "Conferir com um backup" abaixo.
+            </p>
           </Alert>
         ) : (
           <Alert tone="danger" title="Divergência na cadeia de auditoria">
@@ -115,7 +125,138 @@ export function AuditPage() {
           </button>
         </div>
       </div>
+      <AuditBackupCheck />
     </section>
+  );
+}
+
+function HeadLabel({ head }: { head: AuditAnchor | null }) {
+  if (!head) return <>Trilha vazia.</>;
+  return (
+    <>
+      Último registro: nº {head.seq} · hash{' '}
+      <span className="mono" title={head.hash}>
+        {head.hash.slice(0, 16)}…
+      </span>
+    </>
+  );
+}
+
+/**
+ * Conferência externa (ADR 0008): compara a trilha local com a âncora de um
+ * backup guardado fora do dispositivo. Detecta a remoção dos últimos registros.
+ */
+function AuditBackupCheck() {
+  const services = useServices();
+  const [envelope, setEnvelope] = useState<BackupEnvelope | null>(null);
+  const [password, setPassword] = useState('');
+  const [result, setResult] = useState<BackupAuditCheck | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function onFile(e: ChangeEvent<HTMLInputElement>) {
+    setError(null);
+    setResult(null);
+    setEnvelope(null);
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBusy(true);
+    try {
+      setEnvelope(await services.backup.readFile(file));
+    } catch (err) {
+      setError(errorMessage(err));
+      e.target.value = '';
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function check(e: FormEvent) {
+    e.preventDefault();
+    if (!envelope) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setResult(await services.audit.verifyAgainstBackup(envelope, password));
+      setPassword('');
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section
+      className="stack"
+      aria-labelledby="audit-backup-title"
+      style={{ marginTop: 'var(--space-6)' }}
+    >
+      <div>
+        <h3 id="audit-backup-title">Conferir com um backup</h3>
+        <p className="subtle">
+          Confirma que a trilha deste dispositivo contém, sem alterações, tudo o que estava
+          registrado num backup guardado fora dele.
+        </p>
+      </div>
+      {error && <Alert tone="danger">{error}</Alert>}
+      <div className="field">
+        <label htmlFor="audit-backup-file">Arquivo de backup</label>
+        <input
+          id="audit-backup-file"
+          className="input"
+          type="file"
+          accept=".armovig-backup,application/json,application/octet-stream"
+          onChange={onFile}
+          disabled={busy}
+        />
+      </div>
+      {envelope && (
+        <form onSubmit={check} className="stack">
+          <PasswordField
+            label="Senha do backup para conferência"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+          <div className="btn-row">
+            <button type="submit" className="btn" disabled={busy || !password}>
+              {busy ? 'Conferindo…' : 'Conferir trilha'}
+            </button>
+          </div>
+        </form>
+      )}
+      {result && <BackupCheckResult result={result} />}
+    </section>
+  );
+}
+
+function BackupCheckResult({ result }: { result: BackupAuditCheck }) {
+  const created = formatDateTime(result.backupCreatedAt);
+  const { comparison, local } = result;
+  if (!local.ok) {
+    return (
+      <Alert tone="danger" title="Divergência na cadeia local">
+        <p>
+          {local.reason} (registro nº {local.brokenAtSeq}).
+        </p>
+      </Alert>
+    );
+  }
+  if (comparison.status !== 'consistente') {
+    return (
+      <Alert tone="danger" title="Trilha diverge do backup">
+        <p>{comparison.message}</p>
+        <p className="subtle">Backup de {created}.</p>
+      </Alert>
+    );
+  }
+  return (
+    <Alert tone="success" title="Trilha confere com o backup">
+      <p>
+        O backup de {created} registrava até o nº {comparison.anchor?.seq ?? 0}; a trilha local
+        contém esse registro sem alterações. <HeadLabel head={local.head} />
+      </p>
+    </Alert>
   );
 }
 
@@ -123,7 +264,10 @@ function AuditDetails({ item }: { item: AuditRecord }) {
   const parts: string[] = [];
   if (item.before !== undefined) parts.push(`antes: ${JSON.stringify(item.before)}`);
   if (item.after !== undefined) parts.push(`depois: ${JSON.stringify(item.after)}`);
-  if (item.justification) parts.push(`justificativa: ${item.justification}`);
+  if (item.justification) {
+    const note = item.justificationRedacted ? ' (dados sensíveis removidos)' : '';
+    parts.push(`justificativa${note}: ${item.justification}`);
+  }
   if (parts.length === 0) return <>—</>;
   return (
     <details>
