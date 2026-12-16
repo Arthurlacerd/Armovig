@@ -230,34 +230,59 @@ function AuditBackupCheck() {
   );
 }
 
+/**
+ * Resultado da conferência (0.1.2): só `consistente` gera alerta de sucesso.
+ * `nao_verificavel` é um aviso explícito: o backup não permite verificar a trilha.
+ */
 function BackupCheckResult({ result }: { result: BackupAuditCheck }) {
   const created = formatDateTime(result.backupCreatedAt);
   const { comparison, local } = result;
-  if (!local.ok) {
-    return (
-      <Alert tone="danger" title="Divergência na cadeia local">
-        <p>
-          {local.reason} (registro nº {local.brokenAtSeq}).
-        </p>
-      </Alert>
-    );
+  switch (result.status) {
+    case 'cadeia_local_invalida':
+      return (
+        <Alert tone="danger" title="Divergência na cadeia local">
+          <p>
+            {local.reason} (registro nº {local.brokenAtSeq}). A trilha deste dispositivo não se
+            verifica; a comparação com o backup não pode confirmar a integridade.
+          </p>
+        </Alert>
+      );
+    case 'nao_verificavel':
+      return (
+        <Alert tone="warning" title="Não foi possível verificar a trilha com este backup">
+          <p>{comparison.status === 'nao_verificavel' ? comparison.message : null}</p>
+          <p className="subtle">
+            Backup de {created}
+            {result.legacyBackup ? ', gerado por versão anterior à 0.1.1 (sem âncora)' : ''}. Este
+            resultado não confirma nem nega a integridade: use um backup mais recente, com registros
+            de auditoria.
+          </p>
+        </Alert>
+      );
+    case 'truncada':
+    case 'divergente':
+      return (
+        <Alert tone="danger" title="Trilha diverge do backup">
+          <p>{comparison.status === result.status ? comparison.message : null}</p>
+          <p className="subtle">Backup de {created}.</p>
+        </Alert>
+      );
+    case 'consistente':
+      return (
+        <Alert tone="success" title="Trilha confere com o backup">
+          <p>
+            O backup de {created} registrava até o nº {comparison.anchor?.seq}; a trilha local
+            contém esse registro sem alterações. <HeadLabel head={local.head} />
+          </p>
+          {result.legacyBackup && (
+            <p className="subtle">
+              Backup anterior à 0.1.1: a referência é o último registro da trilha contida nele,
+              verificada antes da comparação.
+            </p>
+          )}
+        </Alert>
+      );
   }
-  if (comparison.status !== 'consistente') {
-    return (
-      <Alert tone="danger" title="Trilha diverge do backup">
-        <p>{comparison.message}</p>
-        <p className="subtle">Backup de {created}.</p>
-      </Alert>
-    );
-  }
-  return (
-    <Alert tone="success" title="Trilha confere com o backup">
-      <p>
-        O backup de {created} registrava até o nº {comparison.anchor?.seq ?? 0}; a trilha local
-        contém esse registro sem alterações. <HeadLabel head={local.head} />
-      </p>
-    </Alert>
-  );
 }
 
 function AuditDetails({ item }: { item: AuditRecord }) {

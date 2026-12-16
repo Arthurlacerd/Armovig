@@ -7,6 +7,7 @@ import {
   randomBytes,
   toBase64,
   toHex,
+  utf8ByteLength,
   utf8Decode,
   utf8Encode,
 } from '../../shared/bytes';
@@ -17,6 +18,7 @@ import {
   appendAudit,
   type AuditVerification,
   compareWithAnchor,
+  unverifiable,
   verifyAuditEntries,
 } from '../audit/auditLog';
 import { AES_GCM_IV_BYTES } from '../crypto/aes';
@@ -276,12 +278,25 @@ function base64DecodedLength(value: string): number | null {
   return (value.length / 4) * 3 - padding;
 }
 
+/**
+ * true se o texto ocupa mais de `maxBytes` em UTF-8 (0.1.2). `content.length`
+ * conta unidades UTF-16, não bytes: um caractere pode ocupar até 3 bytes por
+ * unidade. Sem cópia: atalhos pelo comprimento e, só na faixa ambígua,
+ * contagem com parada antecipada.
+ */
+function exceedsUtf8Bytes(content: string, maxBytes: number): boolean {
+  // Cada unidade UTF-16 ocupa de 1 a 3 bytes em UTF-8 (pares de surrogates: 4 bytes por 2 unidades).
+  if (content.length > maxBytes) return true;
+  if (content.length * 3 <= maxBytes) return false;
+  return utf8ByteLength(content, maxBytes) > maxBytes;
+}
+
 export function parseBackupEnvelope(
   content: string,
   limits: BackupLimits = BACKUP_LIMITS,
 ): BackupEnvelope {
-  // Segunda barreira (a primeira é readBackupFile): cada caractere ocupa ao menos 1 byte.
-  if (content.length > limits.maxFileBytes) {
+  // Segunda barreira (a primeira é readBackupFile), medida em bytes UTF-8 reais.
+  if (exceedsUtf8Bytes(content, limits.maxFileBytes)) {
     throw new BackupLimitError(`o arquivo tem mais de ${formatMiB(limits.maxFileBytes)}.`);
   }
   let json: unknown;
@@ -333,6 +348,10 @@ export async function decryptBackup(
   } catch (error) {
     if (error instanceof CryptoParamsError) throw new BackupFormatError(error.message);
     throw error;
+  }
+  // Envelope montado fora do parser (caminho público): limita antes de decodificar.
+  if (exceedsUtf8Bytes(envelope.ciphertext, limits.maxFileBytes)) {
+    throw new BackupLimitError(`o conteúdo cifrado tem mais de ${formatMiB(limits.maxFileBytes)}.`);
   }
   let iv: Bytes;
   let ciphertext: Bytes;
@@ -550,18 +569,41 @@ export function planRestore(
   };
 }
 
+/** De onde veio a referência usada na conferência. */
+export type AnchorSource = 'ancora_do_backup' | 'ultimo_registro_do_backup_legado';
+
+/**
+ * Resultado geral da conferência (0.1.2):
+ * - `cadeia_local_invalida`: a trilha local não se verifica (prevalece sobre o resto);
+ * - `consistente` | `truncada` | `divergente`: comparação com evidência válida;
+ * - `nao_verificavel`: o backup não oferece referência válida. NÃO é sucesso.
+ */
+export type BackupAuditStatus = AnchorComparison['status'] | 'cadeia_local_invalida';
+
 export interface BackupAuditCheck {
+  status: BackupAuditStatus;
   backupCreatedAt: string;
+  /** true para backups 0.1.0 (sem o campo `auditAnchor`). */
+  legacyBackup: boolean;
+  /** Origem da referência; `null` quando não há referência utilizável. */
+  anchorSource: AnchorSource | null;
+  /** Registros de auditoria contidos no backup. */
+  backupAuditEntries: number;
   /** Verificação da trilha local (integridade interna). */
   local: AuditVerification;
-  /** Comparação da trilha local com a âncora do backup. */
+  /** Comparação da trilha local com a referência do backup. */
   comparison: AnchorComparison;
 }
 
 /**
- * Conferência externa (achado 1): compara a trilha local com a âncora de um
- * backup guardado fora do dispositivo. Backups 0.1.0 (sem âncora) usam o
- * último registro de auditoria contido neles.
+ * Conferência externa (achado 1; estados explícitos na 0.1.2): compara a
+ * trilha local com a âncora de um backup guardado fora do dispositivo.
+ *
+ * - Backup com âncora: a âncora precisa ser o último registro da cadeia
+ *   contida no backup, e essa cadeia precisa se verificar.
+ * - Backup 0.1.0 (sem âncora) com registros: usa o último registro da cadeia
+ *   contida nele, desde que ela se verifique (o conteúdo é autenticado pelo GCM).
+ * - Backup sem registros de auditoria (com ou sem âncora): `nao_verificavel`.
  */
 export async function compareAuditWithBackup(
   db: ArmovigDB,
@@ -569,12 +611,41 @@ export async function compareAuditWithBackup(
   password: string,
 ): Promise<BackupAuditCheck> {
   const payload = await decryptBackup(envelope, password);
-  const anchor = payload.auditAnchor ?? anchorOf(payload.tables.auditLog ?? []);
-  const local = await db.auditLog.orderBy('seq').toArray();
+  const backupEntries = [...((payload.tables.auditLog ?? []) as unknown as AuditRecord[])].sort(
+    (a, b) => a.seq - b.seq,
+  );
+  const localEntries = await db.auditLog.orderBy('seq').toArray();
+  const local = verifyAuditEntries(localEntries);
+  const legacyBackup = payload.auditAnchor === undefined;
+
+  let comparison: AnchorComparison;
+  let anchorSource: AnchorSource | null = null;
+  const backupChain = verifyAuditEntries(backupEntries);
+  if (backupEntries.length === 0) {
+    // Âncora apontando para registros que o backup não contém = incoerente.
+    comparison = payload.auditAnchor
+      ? unverifiable('ancora_incoerente', localEntries, payload.auditAnchor)
+      : unverifiable('backup_sem_registros', localEntries);
+  } else if (!backupChain.ok) {
+    comparison = unverifiable('cadeia_do_backup_invalida', localEntries, payload.auditAnchor);
+  } else if (
+    !legacyBackup &&
+    canonicalJson(payload.auditAnchor) !== canonicalJson(backupChain.head)
+  ) {
+    comparison = unverifiable('ancora_incoerente', localEntries, payload.auditAnchor);
+  } else {
+    anchorSource = legacyBackup ? 'ultimo_registro_do_backup_legado' : 'ancora_do_backup';
+    comparison = compareWithAnchor(localEntries, backupChain.head);
+  }
+
   return {
+    status: local.ok ? comparison.status : 'cadeia_local_invalida',
     backupCreatedAt: envelope.header.createdAt,
-    local: verifyAuditEntries(local),
-    comparison: compareWithAnchor(local, anchor),
+    legacyBackup,
+    anchorSource,
+    backupAuditEntries: backupEntries.length,
+    local,
+    comparison,
   };
 }
 

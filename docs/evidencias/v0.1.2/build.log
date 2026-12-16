@@ -1,0 +1,25 @@
+
+> armovig-erp@0.1.2 build
+> tsc -b && vite build
+
+vite v8.4.4 building client environment for production...
+transforming...
+✓ 252 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/manifest.webmanifest                          0.48 kB
+dist/index.html                                    1.07 kB │ gzip:   0.55 kB
+dist/assets/index-DjlYba5Q.css                    11.87 kB │ gzip:   3.15 kB
+dist/assets/workbox-window.prod.es5-k70nso30.js    5.71 kB │ gzip:   2.25 kB │ map:    13.53 kB
+dist/assets/index-CBuIP0ZR.js                    532.03 kB │ gzip: 164.52 kB │ map: 2,795.58 kB
+
+✓ built in 1.01s
+
+PWA v2.0.0
+mode      generateSW
+precache  16 entries (565.41 KiB)
+files generated
+  dist/sw.js.map
+  dist/sw.js
+  dist/workbox-2178cfdb.js.map
+  dist/workbox-2178cfdb.js

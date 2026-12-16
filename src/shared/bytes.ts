@@ -58,3 +58,27 @@ export function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
   for (let i = 0; i < a.length; i++) diff |= a[i]! ^ b[i]!;
   return diff === 0;
 }
+
+/**
+ * Tamanho em bytes UTF-8 de um texto, calculado sem codificá-lo (sem cópia em
+ * memória). Segue o TextEncoder: par de surrogates = 4 bytes; surrogate isolado
+ * vira U+FFFD = 3 bytes. Com `stopAbove`, interrompe a contagem assim que o
+ * total ultrapassa esse valor (o retorno é então algum número > stopAbove).
+ */
+export function utf8ByteLength(text: string, stopAbove = Infinity): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i++;
+      } else bytes += 3;
+    } else bytes += 3;
+    if (bytes > stopAbove) return bytes;
+  }
+  return bytes;
+}

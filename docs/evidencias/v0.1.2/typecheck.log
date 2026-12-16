@@ -1,0 +1,4 @@
+
+> armovig-erp@0.1.2 typecheck
+> tsc -b --pretty
+

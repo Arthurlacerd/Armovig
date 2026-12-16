@@ -175,7 +175,11 @@ describe('achado 1 — truncamento do final e âncora', () => {
 
   it('compareWithAnchor: casos básicos', () => {
     const a = v1Entry(1, GENESIS_HASH, 'a');
-    expect(compareWithAnchor([a], null).status).toBe('consistente');
+    // 0.1.2: sem âncora não há evidência; nunca "consistente".
+    expect(compareWithAnchor([a], null)).toMatchObject({
+      status: 'nao_verificavel',
+      reason: 'backup_sem_registros',
+    });
     expect(compareWithAnchor([a], { seq: 1, hash: a.hash }).status).toBe('consistente');
     expect(compareWithAnchor([a], { seq: 1, hash: 'f'.repeat(64) }).status).toBe('divergente');
     expect(compareWithAnchor([], { seq: 1, hash: a.hash }).status).toBe('truncada');

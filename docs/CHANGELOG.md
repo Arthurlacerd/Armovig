@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.1.2] — 16/12/2026 — Correções finais de homologação da Fase 1
+
+Ordem de serviço 0.1.2: dois pontos da homologação independente da 0.1.1. Não houve mudança nos limites
+aprovados nem funcionalidade nova; a Fase 2 permanece bloqueada. Detalhes no adendo da ADR 0008.
+
+### Corrigido
+
+- **Limite real em bytes no parser de backup.** `parseBackupEnvelope` media o tamanho por `content.length`,
+  que conta unidades UTF-16, não bytes.
+  - Agora o tamanho é medido em bytes UTF-8 reais, sem cópia e com parada antecipada.
+  - `decryptBackup` passou a limitar o texto cifrado de envelopes montados fora do parser antes de decodificar.
+- **Conferência da trilha com backup sem evidência.** Antes, ela podia resultar em "consistente".
+  - Novo estado explícito `nao_verificavel`, com três motivos: `backup_sem_registros`, `ancora_incoerente` e
+    `cadeia_do_backup_invalida`.
+  - O resultado passa a trazer a classificação do backup (`legacyBackup`, `anchorSource`,
+    `backupAuditEntries`) e um `status` geral, em que a cadeia local inválida prevalece.
+  - A interface mostra um aviso, e não sucesso, quando a trilha não pode ser verificada.
+
+### Testes
+
+- `tests/integration/hardening-0.1.2.test.ts`: 15 testes novos.
+- `components.test.tsx`: 3 testes novos de interface.
+- Uma expectativa atualizada em `hardening-audit.test.ts`: o teste afirmava o comportamento corrigido
+  (`null` resultava em `consistente`).
+
 ## [0.1.1] — 16/12/2026 — Fortalecimento da Fase 1 (revisão de homologação)
 
 Corrige os cinco achados da revisão estática do commit `2bfacee`. Detalhes em ADR 0008 e no relatório

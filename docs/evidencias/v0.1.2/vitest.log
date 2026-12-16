@@ -1,0 +1,9 @@
+
+ RUN  v5.1.2 /home/user/Armovig
+
+
+ Test Files  17 passed (17)
+      Tests  166 passed (166)
+   Start at  19:19:16
+   Duration  18.92s (tests 92%, transform 4%, import 3%, environment 1%, setup 1%)
+

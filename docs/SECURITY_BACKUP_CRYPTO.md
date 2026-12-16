@@ -82,7 +82,8 @@ exatamente 12 bytes; `appVersion` no padrão `^[0-9A-Za-z.+-]{1,32}$`; `installa
 
 ## 4. Restauração
 
-1. **Tamanho**: `file.size` ≤ 64 MiB conferido **antes** de ler o arquivo (`readBackupFile`).
+1. **Tamanho**: `file.size` ≤ 64 MiB conferido **antes** de ler o arquivo (`readBackupFile`); o parser confere
+   de novo o texto lido, em **bytes UTF-8 reais** (0.1.2), sem copiá-lo.
 2. **Formato**: JSON válido, `format = armovig-backup`, `formatVersion` suportada, limites de estrutura,
    cabeçalho estrito (Zod), forma e tamanho do texto cifrado.
 3. **Parâmetros**: política PBKDF2, sal, IV e texto cifrado validados de novo **antes** de qualquer derivação.
@@ -166,3 +167,14 @@ a senha do administrador ou a chave de recuperação.
 | Nome de campo        | 256 caracteres   | `maxKeyLength`                           |
 
 Arquivo recusado por limite gera a mensagem "Backup recusado por segurança: …" (`BackupLimitError`).
+
+**Medição do tamanho (0.1.2).** O limite de 64 MiB vale em bytes nos três pontos de importação:
+
+- `Blob.size`, antes da leitura;
+- bytes UTF-8 do texto em `parseBackupEnvelope`, não `content.length`, que conta unidades UTF-16;
+- bytes UTF-8 do texto cifrado em `decryptBackup`, antes de decodificar, para envelopes montados fora do parser.
+
+A contagem não copia o texto e para assim que o limite é ultrapassado.
+
+Um arquivo com bytes inválidos em UTF-8 é lido com substituição (U+FFFD, 3 bytes). Por isso, pode passar em
+`Blob.size` e ser recusado na segunda barreira. Isso é intencional: um backup válido é texto ASCII.

@@ -107,7 +107,68 @@ equivalente; muda apenas a versão 0.1.1 no rodapé.
 6. **Tabelas novas.** Toda tabela criada em migração futura precisa de um esquema em `rowSchemas.ts`. Sem ele, a
    restauração recusa o backup, e um teste falha para lembrar.
 
-## 5. Situação
+## 5. Rodada corretiva 0.1.2 (homologação independente da 0.1.1)
+
+Esta rodada foi autorizada pela ordem de serviço 0.1.2, sobre o commit-base `9095c26`. Ela não muda os limites
+aprovados nem traz funcionalidade nova. Os detalhes estão no adendo da [ADR 0008](adr/0008-fortalecimento-homologacao.md).
+
+### A. Limite real em bytes no parser
+
+- **Problema:** `parseBackupEnvelope` media `content.length`, que conta unidades UTF-16 e não bytes UTF-8.
+- **Correção:**
+  - medição em bytes UTF-8 reais (`utf8ByteLength`), sem codificar nem copiar o texto e com parada antecipada;
+  - atalhos pelo comprimento: mais unidades que o limite ⇒ recusa; três vezes as unidades dentro do limite ⇒
+    aceita, sem contar;
+  - `readBackupFile` mantém a conferência de `Blob.size` antes da leitura;
+  - `decryptBackup` limita o texto cifrado de envelopes montados fora do parser antes de decodificar.
+- **Arquivos:** `src/shared/bytes.ts` e `src/infra/backup/backupService.ts`.
+
+### B. Âncora ausente ou não verificável
+
+- **Problema:** sem âncora e sem registros no backup, a conferência resultava em `consistente`.
+- **Correção:**
+  - novo estado `nao_verificavel`, com três motivos: `backup_sem_registros`, `ancora_incoerente` e
+    `cadeia_do_backup_invalida`;
+  - o resultado distingue backup com âncora, backup legado (0.1.0) com registros e backup sem registros, por
+    meio de `legacyBackup`, `anchorSource` e `backupAuditEntries`;
+  - `status` geral: a cadeia local inválida prevalece (`cadeia_local_invalida`);
+  - `consistente`, `truncada` e `divergente` mantêm a semântica quando há evidência válida.
+- **Na interface:** quando não é possível verificar, aparece um aviso explicativo, e não um alerta de sucesso.
+- **Arquivos:** `src/infra/audit/auditLog.ts`, `src/infra/backup/backupService.ts` e
+  `src/modules/settings/ui/AuditPage.tsx`.
+
+### Testes e execução
+
+- **Testes novos:**
+  - 15 em `tests/integration/hardening-0.1.2.test.ts`;
+  - 3 de interface em `tests/unit/ui/components.test.tsx`.
+- **Expectativa atualizada:** uma em `hardening-audit.test.ts`. Ela afirmava `consistente` para âncora `null`,
+  que era justamente o defeito. Nenhum teste foi removido.
+- **Resultados de cada comando** (logs em `docs/evidencias/v0.1.2/`):
+
+| Comando                  | Resultado                        |
+| ------------------------ | -------------------------------- |
+| `npm run typecheck`      | OK (saída 0)                     |
+| `npm run lint`           | OK (saída 0)                     |
+| `npx prettier --check .` | OK (saída 0)                     |
+| `npx vitest run`         | 166/166 em 17 arquivos (saída 0) |
+| `npm run build`          | OK (saída 0)                     |
+| `npm run test:e2e`       | 12/12 (saída 0)                  |
+| `npm audit`              | 0 vulnerabilidades (saída 0)     |
+
+### Limitações desta rodada
+
+- Um arquivo com bytes inválidos em UTF-8 é lido com caracteres de substituição (3 bytes cada). Por isso, pode
+  passar em `Blob.size` e ser recusado na segunda barreira. Isso é intencional, porque backups válidos são
+  ASCII.
+- Backups 0.1.0 com registros continuam verificáveis pelo último registro da cadeia contida neles. Essa
+  referência só cobre o que o próprio backup registrava, como a âncora explícita.
+- Não houve teste ponta a ponta do estado `nao_verificavel`, porque produzir um backup legado ou sem registros
+  pela interface exigiria fabricá-lo fora do app. Esse estado é coberto pelos testes de integração e de
+  componente.
+- As limitações da seção 4 continuam valendo.
+
+## 6. Situação
 
 O trabalho foi interrompido após esta entrega, conforme a autorização. A próxima etapa aguarda nova homologação
 da Central de Comando. A Fase 2 continua bloqueada.

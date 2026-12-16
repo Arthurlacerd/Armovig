@@ -97,6 +97,11 @@ Fase 2).
      daquele backup, desde que o backup esteja guardado **fora** do dispositivo.
    - **Sem proteção possível sem servidor:** quem controla o dispositivo pode recalcular a cadeia inteira, porque
      não há segredo nem servidor. Os backups periódicos preservam cópias independentes da cadeia.
+   - **Backup sem referência (0.1.2):** um backup sem registros de auditoria, com âncora incoerente ou com cadeia
+     inválida resulta em **"Não foi possível verificar a trilha com este backup"** (`nao_verificavel`). Esse
+     resultado **não** confirma a integridade e não gera alerta de sucesso. Backups 0.1.0 com registros usam o
+     último registro da cadeia contida neles, depois de verificá-la. Se a cadeia local não se verifica, o
+     resultado é sempre "divergência na cadeia local".
    - **Recomendação:** anotar periodicamente o "último registro nº X · hash" exibido após a verificação.
    - **Fora desta versão,** por decisão da Central de Comando: o marcador HMAC de último registro.
 5. **Limpeza de memória** em JavaScript é melhor esforço: o motor pode manter cópias temporárias.

@@ -110,3 +110,96 @@ describe('RestoreWizard — leitura do arquivo (achado 3)', () => {
     expect(screen.getByText(/mais de 64 MiB/)).toBeTruthy();
   });
 });
+
+describe('AuditPage — conferência com backup (0.1.2)', () => {
+  async function renderWith(check: Record<string, unknown>) {
+    const { AuditPage } = await import('../../../src/modules/settings/ui/AuditPage');
+    const services = {
+      audit: {
+        list: vi.fn(async () => ({ total: 0, items: [] })),
+        verify: vi.fn(),
+        verifyAgainstBackup: vi.fn(async () => check),
+      },
+      backup: {
+        readFile: vi.fn(async () => ({ header: { createdAt: '2026-12-16T12:00:00.000Z' } })),
+      },
+    } as unknown as AppServices;
+    render(
+      <ServicesContext.Provider value={services}>
+        <AuditPage />
+      </ServicesContext.Provider>,
+    );
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Arquivo de backup'), {
+        target: { files: [new File(['x'], 'b.armovig-backup')] },
+      });
+    });
+    fireEvent.change(screen.getByLabelText('Senha do backup para conferência'), {
+      target: { value: 'senha do backup' },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Conferir trilha' }));
+    });
+  }
+
+  const local = { ok: true, checked: 2, head: { seq: 2, hash: 'b'.repeat(64) } };
+
+  it('estado não verificável mostra aviso explicativo e NUNCA o alerta de sucesso', async () => {
+    await renderWith({
+      status: 'nao_verificavel',
+      backupCreatedAt: '2026-12-16T12:00:00.000Z',
+      legacyBackup: true,
+      anchorSource: null,
+      backupAuditEntries: 0,
+      local,
+      comparison: {
+        status: 'nao_verificavel',
+        reason: 'backup_sem_registros',
+        anchor: null,
+        localHead: local.head,
+        message: 'Este backup não contém registros de auditoria; não há referência.',
+      },
+    });
+    expect(screen.getByText('Não foi possível verificar a trilha com este backup')).toBeTruthy();
+    expect(screen.getByText(/não contém registros de auditoria/)).toBeTruthy();
+    expect(screen.getByText(/não confirma nem nega a integridade/)).toBeTruthy();
+    expect(screen.queryByText('Trilha confere com o backup')).toBeNull();
+  });
+
+  it('cadeia local inválida prevalece sobre uma comparação "consistente"', async () => {
+    await renderWith({
+      status: 'cadeia_local_invalida',
+      backupCreatedAt: '2026-12-16T12:00:00.000Z',
+      legacyBackup: false,
+      anchorSource: 'ancora_do_backup',
+      backupAuditEntries: 2,
+      local: {
+        ok: false,
+        checked: 0,
+        brokenAtSeq: 1,
+        reason: 'Conteúdo da entrada alterado.',
+        head: null,
+      },
+      comparison: {
+        status: 'consistente',
+        anchor: { seq: 2, hash: 'b'.repeat(64) },
+        localHead: null,
+      },
+    });
+    expect(screen.getByText('Divergência na cadeia local')).toBeTruthy();
+    expect(screen.queryByText('Trilha confere com o backup')).toBeNull();
+  });
+
+  it('com evidência válida e consistente, mostra sucesso', async () => {
+    await renderWith({
+      status: 'consistente',
+      backupCreatedAt: '2026-12-16T12:00:00.000Z',
+      legacyBackup: false,
+      anchorSource: 'ancora_do_backup',
+      backupAuditEntries: 2,
+      local,
+      comparison: { status: 'consistente', anchor: local.head, localHead: local.head },
+    });
+    expect(screen.getByText('Trilha confere com o backup')).toBeTruthy();
+  });
+});

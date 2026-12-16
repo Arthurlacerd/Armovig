@@ -1,0 +1,21 @@
+
+> armovig-erp@0.1.2 test:e2e
+> playwright test --trace off
+
+
+Running 12 tests using 1 worker
+
+  ✓   1 [desktop] › tests/e2e/auth.spec.ts:12:1 › configuração inicial, login, senha incorreta e bloqueio manual (4.4s)
+  ✓   2 [desktop] › tests/e2e/auth.spec.ts:34:1 › troca de senha (1.8s)
+  ✓   3 [desktop] › tests/e2e/auth.spec.ts:46:1 › bloqueio por inatividade (2.3s)
+  ✓   4 [desktop] › tests/e2e/auth.spec.ts:59:1 › uma única aba ativa por vez (1.1s)
+  ✓   5 [desktop] › tests/e2e/backup.spec.ts:50:1 › backup cifrado: exportar e restaurar em outro dispositivo (perfil limpo) — B9 (4.7s)
+  ✓   6 [desktop] › tests/e2e/backup.spec.ts:95:1 › restaurar sobre dados existentes exige backup do estado atual e confirmação (3.5s)
+  ✓   7 [desktop] › tests/e2e/backup.spec.ts:129:1 › 0.1.1: arquivo acima de 64 MiB é recusado e a auditoria confere com um backup (3.1s)
+  ✓   8 [desktop] › tests/e2e/offline.spec.ts:4:1 › aplicativo abre, autentica e grava dados sem internet (3.6s)
+  ✓   9 [desktop] › tests/e2e/recovery.spec.ts:4:1 › recuperação de acesso com a chave preserva os dados e emite nova chave (B8) (3.4s)
+  ✓  10 [tablet] › tests/e2e/responsive.spec.ts:4:1 › layout utilizável no dispositivo (2.5s)
+  ✓  11 [celular] › tests/e2e/responsive.spec.ts:4:1 › layout utilizável no dispositivo (2.3s)
+  ✓  12 [desktop-responsivo] › tests/e2e/responsive.spec.ts:4:1 › layout utilizável no dispositivo (1.7s)
+
+  12 passed (43.0s)

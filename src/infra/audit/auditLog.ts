@@ -179,28 +179,74 @@ export async function verifyAuditChain(
   return verifyAuditEntries(await auditLog.orderBy('seq').toArray());
 }
 
+/**
+ * Por que não foi possível conferir a trilha com um backup (0.1.2). Ausência de
+ * evidência NUNCA é tratada como integridade confirmada.
+ * - `backup_sem_registros`: o backup não contém nenhum registro de auditoria
+ *   (âncora `null` ou backup 0.1.0 com a tabela vazia).
+ * - `cadeia_do_backup_invalida`: a cadeia contida no backup não se verifica.
+ * - `ancora_incoerente`: a âncora do backup não é o último registro da cadeia contida nele.
+ */
+export type UnverifiableReason =
+  'backup_sem_registros' | 'cadeia_do_backup_invalida' | 'ancora_incoerente';
+
 export type AnchorComparison =
-  | { status: 'consistente'; anchor: AuditAnchor | null; localHead: AuditAnchor | null }
+  | { status: 'consistente'; anchor: AuditAnchor; localHead: AuditAnchor | null }
   | {
       status: 'truncada' | 'divergente';
       anchor: AuditAnchor;
       localHead: AuditAnchor | null;
       message: string;
+    }
+  | {
+      status: 'nao_verificavel';
+      reason: UnverifiableReason;
+      anchor: AuditAnchor | null;
+      localHead: AuditAnchor | null;
+      message: string;
     };
+
+const UNVERIFIABLE_MESSAGES: Record<UnverifiableReason, string> = {
+  backup_sem_registros:
+    'Este backup não contém registros de auditoria; não há referência para conferir a trilha local.',
+  cadeia_do_backup_invalida:
+    'A trilha de auditoria contida neste backup não se verifica; ele não serve como referência.',
+  ancora_incoerente:
+    'A âncora deste backup não corresponde ao último registro da trilha contida nele; ele não serve como referência.',
+};
+
+function headOf(entries: readonly AuditRecord[]): AuditAnchor | null {
+  const last = entries.at(-1);
+  return last ? { seq: last.seq, hash: last.hash } : null;
+}
+
+export function unverifiable(
+  reason: UnverifiableReason,
+  localEntries: readonly AuditRecord[],
+  anchor: AuditAnchor | null = null,
+): AnchorComparison {
+  return {
+    status: 'nao_verificavel',
+    reason,
+    anchor,
+    localHead: headOf(localEntries),
+    message: UNVERIFIABLE_MESSAGES[reason],
+  };
+}
 
 /**
  * Confere a trilha local contra a âncora de um backup (conferência externa).
  * A trilha local precisa conter o registro `anchor.seq` com o mesmo hash. Como
  * cada hash depende de todos os anteriores, isso confirma também todo o trecho
  * até a âncora (a integridade da cadeia local é verificada à parte).
+ * Sem âncora (`null`), o resultado é `nao_verificavel`, nunca `consistente`.
  */
 export function compareWithAnchor(
   localEntries: readonly AuditRecord[],
   anchor: AuditAnchor | null,
 ): AnchorComparison {
-  const last = localEntries.at(-1);
-  const localHead = last ? { seq: last.seq, hash: last.hash } : null;
-  if (anchor === null) return { status: 'consistente', anchor, localHead };
+  const localHead = headOf(localEntries);
+  if (anchor === null) return unverifiable('backup_sem_registros', localEntries);
   const match = localEntries.find((e) => e.seq === anchor.seq);
   if (!match) {
     return {
