@@ -1,0 +1,60 @@
+{
+  "name": "armovig-erp",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "ERP ARMOVIG — gestão operacional e financeira (PWA local-first)",
+  "engines": {
+    "node": ">=22.22.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview --port 4173 --strictPort",
+    "typecheck": "tsc -b --pretty",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "test:e2e": "playwright test --trace off",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run build && npm run test:e2e"
+  },
+  "dependencies": {
+    "dexie": "4.4.7",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-router": "8.5.4",
+    "workbox-window": "7.4.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@playwright/test": "1.66.0",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.15",
+    "@types/node": "22.20.8",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "@vitest/coverage-v8": "5.1.2",
+    "eslint": "10.17.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "fake-indexeddb": "6.2.9",
+    "globals": "17.15.0",
+    "jsdom": "31.3.0",
+    "prettier": "3.10.3",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.76.0",
+    "vite": "8.4.4",
+    "vite-plugin-pwa": "2.0.0",
+    "vitest": "5.1.2",
+    "workbox-build": "7.4.1"
+  },
+  "overrides": {
+    "workbox-build": {
+      "glob": "15.0.5"
+    }
+  }
+}
